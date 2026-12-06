@@ -104,6 +104,14 @@ export const formLogicFn = (t) => {
             shortenedLinks: null,
             shortening: false,
             customShortCode: '',
+            trashItems: [],
+            trashLoading: false,
+            activeItems: [],
+            activeLoading: false,
+            showTrash: false,
+            trashUnlocked: false,
+            // Page memory only; never written to localStorage, so a reload asks again.
+            trashPassword: '',
             parsingUrl: false,
             parseDebounceTimer: null,
             // These will be populated from window.APP_TRANSLATIONS
@@ -478,6 +486,158 @@ export const formLogicFn = (t) => {
                     alert(window.APP_TRANSLATIONS.shortenFailed);
                 } finally {
                     this.shortening = false;
+                }
+            },
+
+            trashAuthHeaders() {
+                return { 'X-Trash-Password': this.trashPassword };
+            },
+
+            async loadTrash() {
+                this.trashLoading = true;
+                try {
+                    const response = await fetch(`${window.location.origin}/shorten-v2/trash`, {
+                        headers: this.trashAuthHeaders()
+                    });
+                    if (response.status === 401) {
+                        const message = await response.text();
+                        alert(message.includes('not configured') ? window.APP_TRANSLATIONS.trashNotConfigured : window.APP_TRANSLATIONS.trashPasswordWrong);
+                        this.trashUnlocked = false;
+                        this.trashPassword = '';
+                        return;
+                    }
+                    if (!response.ok) throw new Error('Failed to load trash');
+                    this.trashItems = await response.json();
+                    this.trashUnlocked = true;
+                } catch (error) {
+                    console.error('Error loading trash:', error);
+                    alert(window.APP_TRANSLATIONS.trashLoadFailed);
+                } finally {
+                    this.trashLoading = false;
+                }
+            },
+
+            async refreshManagement() {
+                // Both sections share one unlock; reload them together.
+                await this.loadTrash();
+                await this.loadActiveLinks();
+            },
+
+            async loadActiveLinks() {
+                this.activeLoading = true;
+                try {
+                    const response = await fetch(`${window.location.origin}/shorten-v2/list`, {
+                        headers: this.trashAuthHeaders()
+                    });
+                    if (response.status === 401) {
+                        this.trashUnlocked = false;
+                        this.trashPassword = '';
+                        return;
+                    }
+                    if (!response.ok) throw new Error('Failed to load short links');
+                    this.activeItems = await response.json();
+                } catch (error) {
+                    console.error('Error loading short links:', error);
+                    alert(window.APP_TRANSLATIONS.trashLoadFailed);
+                } finally {
+                    this.activeLoading = false;
+                }
+            },
+
+            async toggleTrash() {
+                this.showTrash = !this.showTrash;
+                if (this.showTrash && this.trashUnlocked) await this.refreshManagement();
+            },
+
+            async unlockTrash() {
+                if (!this.trashPassword) return;
+                await this.refreshManagement();
+            },
+
+            trashExpiresLabel(expiresAt) {
+                if (!expiresAt) return window.APP_TRANSLATIONS.trashNeverExpires;
+                const days = Math.max(0, Math.ceil((expiresAt * 1000 - Date.now()) / (24 * 60 * 60 * 1000)));
+                return `${days} ${window.APP_TRANSLATIONS.trashExpiresInDays}`;
+            },
+
+            async restoreTrashItem(code) {
+                try {
+                    const response = await fetch(`${window.location.origin}/shorten-v2/${encodeURIComponent(code)}/restore`, {
+                        method: 'POST',
+                        headers: this.trashAuthHeaders()
+                    });
+                    if (!response.ok) throw new Error('Failed to restore short link');
+                    await this.refreshManagement();
+                } catch (error) {
+                    console.error('Error restoring short link:', error);
+                    alert(window.APP_TRANSLATIONS.trashActionFailed);
+                }
+            },
+
+            async deleteTrashItem(code) {
+                try {
+                    const response = await fetch(`${window.location.origin}/shorten-v2/trash/${encodeURIComponent(code)}`, {
+                        method: 'DELETE',
+                        headers: this.trashAuthHeaders()
+                    });
+                    if (!response.ok) throw new Error('Failed to delete short link');
+                    await this.refreshManagement();
+                } catch (error) {
+                    console.error('Error deleting short link:', error);
+                    alert(window.APP_TRANSLATIONS.trashActionFailed);
+                }
+            },
+
+            async trashActiveItem(code) {
+                try {
+                    const response = await fetch(`${window.location.origin}/shorten-v2/${encodeURIComponent(code)}`, {
+                        method: 'DELETE',
+                        headers: this.trashAuthHeaders()
+                    });
+                    if (!response.ok) throw new Error('Failed to move short link to trash');
+                    await this.refreshManagement();
+                } catch (error) {
+                    console.error('Error moving short link to trash:', error);
+                    alert(window.APP_TRANSLATIONS.trashActionFailed);
+                }
+            },
+
+            async deleteActiveItem(code) {
+                try {
+                    const response = await fetch(`${window.location.origin}/shorten-v2/${encodeURIComponent(code)}/permanent`, {
+                        method: 'DELETE',
+                        headers: this.trashAuthHeaders()
+                    });
+                    if (!response.ok) throw new Error('Failed to delete short link');
+                    await this.refreshManagement();
+                } catch (error) {
+                    console.error('Error deleting short link:', error);
+                    alert(window.APP_TRANSLATIONS.trashActionFailed);
+                }
+            },
+
+            async trashCurrentShortLink() {
+                // Shortened links share one code; trash it once. If the trash
+                // is still locked, open it so the user can unlock first.
+                if (!this.trashUnlocked) {
+                    this.showTrash = true;
+                    return;
+                }
+                const anyLink = this.shortenedLinks && Object.values(this.shortenedLinks)[0];
+                if (!anyLink) return;
+                const code = anyLink.split('/').pop();
+                try {
+                    const response = await fetch(`${window.location.origin}/shorten-v2/${encodeURIComponent(code)}`, {
+                        method: 'DELETE',
+                        headers: this.trashAuthHeaders()
+                    });
+                    if (!response.ok) throw new Error('Failed to move short link to trash');
+                    this.shortenedLinks = null;
+                    this.showTrash = true;
+                    await this.refreshManagement();
+                } catch (error) {
+                    console.error('Error moving short link to trash:', error);
+                    alert(window.APP_TRANSLATIONS.trashActionFailed);
                 }
             },
 

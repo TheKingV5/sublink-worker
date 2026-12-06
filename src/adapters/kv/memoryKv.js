@@ -31,6 +31,19 @@ export class MemoryKVAdapter {
         this.clearExpiration(key);
     }
 
+    async list(prefix = '') {
+        const now = Date.now();
+        const keys = [];
+        for (const name of this.store.keys()) {
+            if (!name.startsWith(prefix)) continue;
+            const entry = this.expirations.get(name);
+            // Expired keys are gone on next get(); don't surface them here either.
+            if (entry && now >= entry.expireAt) continue;
+            keys.push({ name, expiration: entry ? Math.floor(entry.expireAt / 1000) : null });
+        }
+        return keys;
+    }
+
     scheduleExpiration(key, ttlSeconds) {
         this.clearExpiration(key);
         const expireAt = Date.now() + ttlSeconds * 1000;

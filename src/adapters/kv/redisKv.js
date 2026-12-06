@@ -32,6 +32,27 @@ export class RedisKVAdapter {
         await this.client.del(this.formatKey(key));
     }
 
+    async list(prefix = '') {
+        const pattern = `${this.formatKey(prefix)}*`;
+        const fullKeys = [];
+        let cursor = '0';
+        do {
+            const [nextCursor, batch] = await this.client.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
+            fullKeys.push(...batch);
+            cursor = nextCursor;
+        } while (cursor !== '0');
+        const keys = [];
+        for (const fullKey of fullKeys) {
+            const ttl = await this.client.ttl(fullKey);
+            keys.push({
+                name: fullKey.slice(this.prefix.length),
+                // TTL <= 0 means no expiry (or already gone); only positive TTLs map to an expiration.
+                expiration: ttl > 0 ? Math.floor(Date.now() / 1000) + ttl : null
+            });
+        }
+        return keys;
+    }
+
     async disconnect() {
         if (this.manageConnection && this.client) {
             await this.client.quit();

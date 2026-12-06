@@ -337,6 +337,80 @@ export function createApp(bindings = {}) {
     app.get('/shorten-v2', shortenHandler(async (c) => ({ url: c.req.query('url'), shortCode: c.req.query('shortCode') })));
     app.post('/shorten-v2', shortenHandler(async (c) => (await c.req.json().catch(() => null)) ?? {}));
 
+    // Trash routes live before the :code routes so /shorten-v2/trash is never
+    // captured as a short code, and /shorten-v2/trash/:code wins over :code.
+    app.get('/shorten-v2/trash', async (c) => {
+        try {
+            const authError = await authorizeTrashAccess(c, runtime.config.trashPassword);
+            if (authError) return authError;
+            const shortLinks = requireShortLinkService(services.shortLinks);
+            return c.json(await shortLinks.listTrash());
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    app.delete('/shorten-v2/trash/:code', async (c) => {
+        try {
+            const authError = await authorizeTrashAccess(c, runtime.config.trashPassword);
+            if (authError) return authError;
+            const shortLinks = requireShortLinkService(services.shortLinks);
+            await shortLinks.deleteFromTrash(c.req.param('code'));
+            return c.text(c.req.param('code'));
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    app.post('/shorten-v2/:code/restore', async (c) => {
+        try {
+            const authError = await authorizeTrashAccess(c, runtime.config.trashPassword);
+            if (authError) return authError;
+            const shortLinks = requireShortLinkService(services.shortLinks);
+            const restored = await shortLinks.restoreShortLink(c.req.param('code'));
+            if (!restored) return c.text('Short URL not found', 404);
+            return c.text(c.req.param('code'));
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    app.get('/shorten-v2/list', async (c) => {
+        try {
+            const authError = await authorizeTrashAccess(c, runtime.config.trashPassword);
+            if (authError) return authError;
+            const shortLinks = requireShortLinkService(services.shortLinks);
+            return c.json(await shortLinks.listShortLinks());
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    app.delete('/shorten-v2/:code/permanent', async (c) => {
+        try {
+            const authError = await authorizeTrashAccess(c, runtime.config.trashPassword);
+            if (authError) return authError;
+            const shortLinks = requireShortLinkService(services.shortLinks);
+            await shortLinks.deleteShortLink(c.req.param('code'));
+            return c.text(c.req.param('code'));
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
+    app.delete('/shorten-v2/:code', async (c) => {
+        try {
+            const authError = await authorizeTrashAccess(c, runtime.config.trashPassword);
+            if (authError) return authError;
+            const shortLinks = requireShortLinkService(services.shortLinks);
+            const trashed = await shortLinks.trashShortLink(c.req.param('code'));
+            if (!trashed) return c.text('Short URL not found', 404);
+            return c.text(c.req.param('code'));
+        } catch (error) {
+            return handleError(c, error, runtime.logger);
+        }
+    });
+
     const redirectHandler = (prefix) => async (c) => {
         try {
             const code = c.req.param('code');
@@ -559,6 +633,36 @@ function requireShortLinkService(service) {
         throw new MissingDependencyError('Short link functionality is unavailable');
     }
     return service;
+}
+
+// Trash access is password-gated: the password comes from the TRASH_PASSWORD
+// env var and is never stored in code. Any one of the header, the query
+// parameter, or a JSON body field counts. Without a configured password the
+// trash stays closed instead of silently opening. Returns a 401 response
+// when access is denied, or null when the request is authorized.
+async function authorizeTrashAccess(c, configuredPassword) {
+    if (!configuredPassword) {
+        return c.text('Trash password is not configured', 401);
+    }
+    const provided = await readTrashPassword(c);
+    if (!provided || provided !== configuredPassword) {
+        return c.text('Unauthorized', 401);
+    }
+    return null;
+}
+
+async function readTrashPassword(c) {
+    const fromHeader = c.req.header('X-Trash-Password');
+    if (fromHeader) return fromHeader;
+    const fromQuery = c.req.query('password');
+    if (fromQuery) return fromQuery;
+    try {
+        const body = await c.req.json();
+        if (body && typeof body.password === 'string') return body.password;
+    } catch {
+        // No JSON body on this request; fall through to unauthorized.
+    }
+    return null;
 }
 
 function requireConfigStorage(service) {

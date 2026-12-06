@@ -24,6 +24,26 @@ export class UpstashKVAdapter {
         await this.execute(['DEL', key]);
     }
 
+    async list(prefix = '') {
+        const keys = [];
+        let cursor = '0';
+        do {
+            const [nextCursor, batch] = await this.execute(['SCAN', cursor, 'MATCH', `${prefix}*`, 'COUNT', 100]);
+            keys.push(...batch);
+            cursor = nextCursor;
+        } while (cursor !== '0');
+        const result = [];
+        for (const key of keys) {
+            const ttl = await this.execute(['TTL', key]);
+            result.push({
+                name: key,
+                // TTL <= 0 means no expiry (or already gone); only positive TTLs map to an expiration.
+                expiration: ttl > 0 ? Math.floor(Date.now() / 1000) + ttl : null
+            });
+        }
+        return result;
+    }
+
     async execute(command) {
         const response = await fetch(this.url, {
             method: 'POST',
