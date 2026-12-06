@@ -40,7 +40,9 @@ export const Form = (props) => {
     customShortCode: t('customShortCode'),
     optional: t('optional'),
     customShortCodePlaceholder: t('customShortCodePlaceholder'),
-    showFullLinks: t('showFullLinks')
+    showFullLinks: t('showFullLinks'),
+    showShortLinks: t('showShortLinks'),
+    confirmDeleteForever: t('confirmDeleteForever')
   };
 
   const scriptContent = `
@@ -369,19 +371,19 @@ class="px-6 py-3.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 bo
               <input
                 type="text"
                 readonly
-                x-bind:value={`shortenedLinks ? shortenedLinks?.${field.key} : generatedLinks?.${field.key}`}
+                x-bind:value={`displayLinks()?.${field.key}`}
                 class="w-full px-4 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 focus:ring-2 focus:border-transparent transition-all duration-200 font-mono text-sm"
-                x-bind:class="shortenedLinks ? 'text-primary-600 dark:text-primary-400 font-semibold focus:ring-primary-500' : 'text-gray-600 dark:text-gray-400 focus:ring-green-500'"
+                x-bind:class="isShowingShort() ? 'text-primary-600 dark:text-primary-400 font-semibold focus:ring-primary-500' : 'text-gray-600 dark:text-gray-400 focus:ring-green-500'"
               />
               <button
                 type="button"
-                x-on:click={`navigator.clipboard.writeText((shortenedLinks || generatedLinks)?.${field.key}); copied = '${field.key}'; setTimeout(() => copied = null, 2000)`}
+                x-on:click={`navigator.clipboard.writeText(displayLinks()?.${field.key}); copied = '${field.key}'; setTimeout(() => copied = null, 2000)`}
                 class="px-4 py-2 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded-lg transition-colors duration-200 flex items-center justify-center gap-2"
                 x-bind:class={`{
-                  'hover:bg-green-100 dark:hover:bg-green-900/30 hover:text-green-600 dark:hover:text-green-400': !shortenedLinks,
-                  'hover:bg-primary-100 dark:hover:bg-primary-900/30 hover:text-primary-600 dark:hover:text-primary-400': shortenedLinks,
-                  'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400': !shortenedLinks && copied === '${field.key}',
-                  'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400': shortenedLinks && copied === '${field.key}'
+                  'hover:bg-green-100 dark:hover:bg-green-900/30 hover:text-green-600 dark:hover:text-green-400': !isShowingShort(),
+                  'hover:bg-primary-100 dark:hover:bg-primary-900/30 hover:text-primary-600 dark:hover:text-primary-400': isShowingShort(),
+                  'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400': !isShowingShort() && copied === '${field.key}',
+                  'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400': isShowingShort() && copied === '${field.key}'
                 }`}
               >
                 <i class="fas" x-bind:class={`copied === '${field.key}' ? 'fa-check' : 'fa-copy'`}></i>
@@ -409,7 +411,7 @@ class="px-6 py-3.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 bo
         <div class="flex justify-center gap-3 mt-4">
           <button
             type="button"
-            x-on:click="shortenedLinks ? shortenedLinks = null : shortenLinks()"
+            x-on:click="shortenedLinks ? toggleLinkDisplay() : shortenLinks()"
             x-bind:disabled="!shortenedLinks && shortening"
             class="px-6 py-3 rounded-xl font-semibold transition-all duration-200 flex items-center gap-2 shadow-lg"
             x-bind:class="shortenedLinks
@@ -418,10 +420,10 @@ class="px-6 py-3.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 bo
           >
             <i
               class="fas"
-              x-bind:class="shortenedLinks ? 'fa-expand-alt' : (shortening ? 'fa-spinner fa-spin' : 'fa-compress-alt')"
+              x-bind:class="shortenedLinks ? (showLongLinks ? 'fa-compress-alt' : 'fa-expand-alt') : (shortening ? 'fa-spinner fa-spin' : 'fa-compress-alt')"
             ></i>
             <span
-              x-text="shortenedLinks ? showFullLinksText : (shortening ? shorteningText : shortenLinksText)"
+              x-text="shortenedLinks ? (showLongLinks ? showShortLinksText : showFullLinksText) : (shortening ? shorteningText : shortenLinksText)"
             ></span>
           </button>
           <button
@@ -484,8 +486,16 @@ class="px-6 py-3.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 bo
                 </p>
                 <template x-for="item in activeItems" x-bind:key="item.code">
                   <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-900">
-                    <span class="font-mono text-sm text-gray-900 dark:text-white" x-text="item.code"></span>
-                    <div class="flex gap-2">
+                    <a class="font-mono text-sm text-primary-600 dark:text-primary-400 hover:underline truncate" x-bind:href="shortLinkUrl(item.code)" target="_blank" rel="noopener" x-text="shortLinkUrl(item.code)"></a>
+                    <div class="flex gap-2 shrink-0">
+                      <button
+                        type="button"
+                        x-on:click="navigator.clipboard.writeText(shortLinkUrl(item.code))"
+                        class="px-3 py-1 text-sm rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors duration-200"
+                        title="复制链接"
+                      >
+                        <i class="fas fa-copy"></i>
+                      </button>
                       <button
                         type="button"
                         x-on:click="trashActiveItem(item.code)"
@@ -513,9 +523,17 @@ class="px-6 py-3.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 bo
                 </p>
                 <template x-for="item in trashItems" x-bind:key="item.code">
                   <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-900">
-                    <span class="font-mono text-sm text-gray-900 dark:text-white" x-text="item.code"></span>
-                    <span class="text-xs text-gray-500 dark:text-gray-400" x-text="trashExpiresLabel(item.expiresAt)"></span>
-                    <div class="flex gap-2">
+                    <a class="font-mono text-sm text-primary-600 dark:text-primary-400 hover:underline truncate" x-bind:href="shortLinkUrl(item.code)" target="_blank" rel="noopener" x-text="shortLinkUrl(item.code)"></a>
+                    <span class="text-xs text-gray-500 dark:text-gray-400 shrink-0" x-text="trashExpiresLabel(item.expiresAt)"></span>
+                    <div class="flex gap-2 shrink-0">
+                      <button
+                        type="button"
+                        x-on:click="navigator.clipboard.writeText(shortLinkUrl(item.code))"
+                        class="px-3 py-1 text-sm rounded-lg bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors duration-200"
+                        title="复制链接"
+                      >
+                        <i class="fas fa-copy"></i>
+                      </button>
                       <button
                         type="button"
                         x-on:click="restoreTrashItem(item.code)"

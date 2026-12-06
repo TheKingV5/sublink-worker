@@ -103,6 +103,8 @@ export const formLogicFn = (t) => {
             generatedLinks: null,
             shortenedLinks: null,
             shortening: false,
+            // True when the results show the full (long) links instead of the short ones.
+            showLongLinks: false,
             customShortCode: '',
             trashItems: [],
             trashLoading: false,
@@ -120,6 +122,7 @@ export const formLogicFn = (t) => {
             shortenLinksText: '',
             shorteningText: '',
             showFullLinksText: '',
+            showShortLinksText: '',
 
             init() {
                 // Load translations
@@ -129,6 +132,7 @@ export const formLogicFn = (t) => {
                     this.shortenLinksText = window.APP_TRANSLATIONS.shortenLinks;
                     this.shorteningText = window.APP_TRANSLATIONS.shortening;
                     this.showFullLinksText = window.APP_TRANSLATIONS.showFullLinks;
+                    this.showShortLinksText = window.APP_TRANSLATIONS.showShortLinks;
                     this.saveConfigText = window.APP_TRANSLATIONS.saveConfig;
                     this.savingConfigText = window.APP_TRANSLATIONS.savingConfig;
                     this.configContentRequiredText = window.APP_TRANSLATIONS.configContentRequired;
@@ -354,6 +358,7 @@ export const formLogicFn = (t) => {
                     this.input = '';
                     this.generatedLinks = null;
                     this.shortenedLinks = null;
+                    this.showLongLinks = false;
                     this.customShortCode = '';
                     // Also clear from localStorage
                     localStorage.removeItem('customShortCode');
@@ -373,6 +378,7 @@ export const formLogicFn = (t) => {
             async submitForm() {
                 this.loading = true;
                 this.shortenedLinks = null; // Reset shortened links when generating new links
+                this.showLongLinks = false;
                 try {
                     // Get custom rules from the child component via the hidden input
                     const customRulesInput = document.querySelector('input[name="customRules"]');
@@ -481,12 +487,38 @@ export const formLogicFn = (t) => {
                     }
 
                     this.shortenedLinks = shortened;
+                    this.showLongLinks = false;
+                    // New short link shows up in the management list at once when unlocked.
+                    if (this.trashUnlocked && shortCode && !this.activeItems.some((item) => item.code === shortCode)) {
+                        this.activeItems = [{ code: shortCode }, ...this.activeItems];
+                    }
                 } catch (error) {
                     console.error('Error shortening links:', error);
                     alert(window.APP_TRANSLATIONS.shortenFailed);
                 } finally {
                     this.shortening = false;
                 }
+            },
+
+            // Full short link for a code. One code serves every client
+            // (the prefix picks the client), so Clash (/c/) is the display form.
+            shortLinkUrl(code) {
+                return `${window.location.origin}/c/${code}`;
+            },
+
+            // Links currently shown in the results: short links by default,
+            // full (long) links only while the user toggles to them.
+            displayLinks() {
+                return this.shortenedLinks && !this.showLongLinks ? this.shortenedLinks : this.generatedLinks;
+            },
+
+            isShowingShort() {
+                return !!(this.shortenedLinks && !this.showLongLinks);
+            },
+
+            // Flip between short and full links without discarding either set.
+            toggleLinkDisplay() {
+                this.showLongLinks = !this.showLongLinks;
             },
 
             trashAuthHeaders() {
@@ -567,7 +599,12 @@ export const formLogicFn = (t) => {
                         headers: this.trashAuthHeaders()
                     });
                     if (!response.ok) throw new Error('Failed to restore short link');
-                    await this.refreshManagement();
+                    // Optimistic update: KV list() is eventually consistent, so
+                    // move the item locally at once instead of waiting on a refetch.
+                    this.trashItems = this.trashItems.filter((item) => item.code !== code);
+                    if (!this.activeItems.some((item) => item.code === code)) {
+                        this.activeItems = [{ code }, ...this.activeItems];
+                    }
                 } catch (error) {
                     console.error('Error restoring short link:', error);
                     alert(window.APP_TRANSLATIONS.trashActionFailed);
@@ -575,13 +612,15 @@ export const formLogicFn = (t) => {
             },
 
             async deleteTrashItem(code) {
+                if (!confirm(window.APP_TRANSLATIONS.confirmDeleteForever)) return;
                 try {
                     const response = await fetch(`${window.location.origin}/shorten-v2/trash/${encodeURIComponent(code)}`, {
                         method: 'DELETE',
                         headers: this.trashAuthHeaders()
                     });
                     if (!response.ok) throw new Error('Failed to delete short link');
-                    await this.refreshManagement();
+                    // Optimistic update: drop it locally at once.
+                    this.trashItems = this.trashItems.filter((item) => item.code !== code);
                 } catch (error) {
                     console.error('Error deleting short link:', error);
                     alert(window.APP_TRANSLATIONS.trashActionFailed);
@@ -595,7 +634,14 @@ export const formLogicFn = (t) => {
                         headers: this.trashAuthHeaders()
                     });
                     if (!response.ok) throw new Error('Failed to move short link to trash');
-                    await this.refreshManagement();
+                    // Optimistic update: KV list() is eventually consistent, so
+                    // move the item locally at once instead of waiting on a refetch.
+                    this.activeItems = this.activeItems.filter((item) => item.code !== code);
+                    if (!this.trashItems.some((item) => item.code === code)) {
+                        // Trash keeps items 30 days; mirror the server-side TTL.
+                        const expiresAt = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
+                        this.trashItems = [{ code, expiresAt }, ...this.trashItems];
+                    }
                 } catch (error) {
                     console.error('Error moving short link to trash:', error);
                     alert(window.APP_TRANSLATIONS.trashActionFailed);
@@ -603,13 +649,15 @@ export const formLogicFn = (t) => {
             },
 
             async deleteActiveItem(code) {
+                if (!confirm(window.APP_TRANSLATIONS.confirmDeleteForever)) return;
                 try {
                     const response = await fetch(`${window.location.origin}/shorten-v2/${encodeURIComponent(code)}/permanent`, {
                         method: 'DELETE',
                         headers: this.trashAuthHeaders()
                     });
                     if (!response.ok) throw new Error('Failed to delete short link');
-                    await this.refreshManagement();
+                    // Optimistic update: drop it locally at once.
+                    this.activeItems = this.activeItems.filter((item) => item.code !== code);
                 } catch (error) {
                     console.error('Error deleting short link:', error);
                     alert(window.APP_TRANSLATIONS.trashActionFailed);
@@ -633,8 +681,14 @@ export const formLogicFn = (t) => {
                     });
                     if (!response.ok) throw new Error('Failed to move short link to trash');
                     this.shortenedLinks = null;
+                    this.showLongLinks = false;
                     this.showTrash = true;
-                    await this.refreshManagement();
+                    // Optimistic update: move it locally at once.
+                    this.activeItems = this.activeItems.filter((item) => item.code !== code);
+                    if (!this.trashItems.some((item) => item.code === code)) {
+                        const expiresAt = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
+                        this.trashItems = [{ code, expiresAt }, ...this.trashItems];
+                    }
                 } catch (error) {
                     console.error('Error moving short link to trash:', error);
                     alert(window.APP_TRANSLATIONS.trashActionFailed);
