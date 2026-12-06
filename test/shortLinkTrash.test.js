@@ -210,6 +210,43 @@ describe('short link trash', () => {
         expect(html).toContain('restoreTrashItem');
     });
 
+    it('records a creation date for new short links and keeps it through trash/restore', async () => {
+        const kv = new MemoryKVAdapter();
+        const app = createTestApp({ kv });
+        const before = Math.floor(Date.now() / 1000);
+        await createShortLink(app, 'abc1234');
+        const after = Math.floor(Date.now() / 1000);
+
+        const listed = await activeList(app);
+        expect(listed).toHaveLength(1);
+        expect(listed[0].code).toBe('abc1234');
+        expect(listed[0].createdAt).toBeGreaterThanOrEqual(before);
+        expect(listed[0].createdAt).toBeLessThanOrEqual(after);
+
+        // Trash keeps the creation date, and restore brings it back.
+        await app.request('http://localhost/shorten-v2/abc1234', { method: 'DELETE', headers: authHeaders });
+        const trashed = await trashList(app);
+        expect(trashed[0].createdAt).toBe(listed[0].createdAt);
+        await app.request('http://localhost/shorten-v2/abc1234/restore', { method: 'POST', headers: authHeaders });
+        expect((await activeList(app))[0].createdAt).toBe(listed[0].createdAt);
+
+        // Permanent delete also drops the meta key.
+        await app.request('http://localhost/shorten-v2/abc1234/permanent', { method: 'DELETE', headers: authHeaders });
+        expect(await kv.get('meta:abc1234')).toBeNull();
+    });
+
+    it('lists null creation dates for links created before this existed', async () => {
+        const kv = new MemoryKVAdapter();
+        const app = createTestApp({ kv });
+        // Direct KV write, no meta key — like a pre-existing short link.
+        await kv.put('oldlink', 'http://localhost/clash?config=https%3A%2F%2Fexample.com%2Fsub');
+
+        const listed = await activeList(app);
+        expect(listed).toHaveLength(1);
+        expect(listed[0].code).toBe('oldlink');
+        expect(listed[0].createdAt).toBeNull();
+    });
+
     it('accepts the password from the query parameter or request body', async () => {
         const app = createTestApp();
         await createShortLink(app, 'abc1234');

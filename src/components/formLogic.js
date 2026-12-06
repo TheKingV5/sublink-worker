@@ -490,7 +490,7 @@ export const formLogicFn = (t) => {
                     this.showLongLinks = false;
                     // New short link shows up in the management list at once when unlocked.
                     if (this.trashUnlocked && shortCode && !this.activeItems.some((item) => item.code === shortCode)) {
-                        this.activeItems = [{ code: shortCode }, ...this.activeItems];
+                        this.activeItems = [{ code: shortCode, createdAt: Math.floor(Date.now() / 1000) }, ...this.activeItems];
                     }
                 } catch (error) {
                     console.error('Error shortening links:', error);
@@ -592,6 +592,15 @@ export const formLogicFn = (t) => {
                 return `${days} ${window.APP_TRANSLATIONS.trashExpiresInDays}`;
             },
 
+            // Creation date of a short link (epoch seconds) as local YYYY-MM-DD HH:mm.
+            // Links created before this existed have no date; show nothing for them.
+            createdAtLabel(createdAt) {
+                if (!createdAt) return '';
+                const d = new Date(createdAt * 1000);
+                const p = (n) => String(n).padStart(2, '0');
+                return `${window.APP_TRANSLATIONS.createdAt} ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+            },
+
             async restoreTrashItem(code) {
                 try {
                     const response = await fetch(`${window.location.origin}/shorten-v2/${encodeURIComponent(code)}/restore`, {
@@ -601,9 +610,10 @@ export const formLogicFn = (t) => {
                     if (!response.ok) throw new Error('Failed to restore short link');
                     // Optimistic update: KV list() is eventually consistent, so
                     // move the item locally at once instead of waiting on a refetch.
+                    const restoredItem = this.trashItems.find((item) => item.code === code);
                     this.trashItems = this.trashItems.filter((item) => item.code !== code);
                     if (!this.activeItems.some((item) => item.code === code)) {
-                        this.activeItems = [{ code }, ...this.activeItems];
+                        this.activeItems = [{ code, createdAt: restoredItem ? restoredItem.createdAt : null }, ...this.activeItems];
                     }
                 } catch (error) {
                     console.error('Error restoring short link:', error);
@@ -636,11 +646,12 @@ export const formLogicFn = (t) => {
                     if (!response.ok) throw new Error('Failed to move short link to trash');
                     // Optimistic update: KV list() is eventually consistent, so
                     // move the item locally at once instead of waiting on a refetch.
+                    const trashedItem = this.activeItems.find((item) => item.code === code);
                     this.activeItems = this.activeItems.filter((item) => item.code !== code);
                     if (!this.trashItems.some((item) => item.code === code)) {
                         // Trash keeps items 30 days; mirror the server-side TTL.
                         const expiresAt = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
-                        this.trashItems = [{ code, expiresAt }, ...this.trashItems];
+                        this.trashItems = [{ code, expiresAt, createdAt: trashedItem ? trashedItem.createdAt : null }, ...this.trashItems];
                     }
                 } catch (error) {
                     console.error('Error moving short link to trash:', error);
@@ -684,10 +695,11 @@ export const formLogicFn = (t) => {
                     this.showLongLinks = false;
                     this.showTrash = true;
                     // Optimistic update: move it locally at once.
+                    const currentItem = this.activeItems.find((item) => item.code === code);
                     this.activeItems = this.activeItems.filter((item) => item.code !== code);
                     if (!this.trashItems.some((item) => item.code === code)) {
                         const expiresAt = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
-                        this.trashItems = [{ code, expiresAt }, ...this.trashItems];
+                        this.trashItems = [{ code, expiresAt, createdAt: currentItem ? currentItem.createdAt : null }, ...this.trashItems];
                     }
                 } catch (error) {
                     console.error('Error moving short link to trash:', error);

@@ -42,7 +42,8 @@ export const Form = (props) => {
     customShortCodePlaceholder: t('customShortCodePlaceholder'),
     showFullLinks: t('showFullLinks'),
     showShortLinks: t('showShortLinks'),
-    confirmDeleteForever: t('confirmDeleteForever')
+    confirmDeleteForever: t('confirmDeleteForever'),
+    createdAt: t('createdAt')
   };
 
   const scriptContent = `
@@ -486,7 +487,10 @@ class="px-6 py-3.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 bo
                 </p>
                 <template x-for="item in activeItems" x-bind:key="item.code">
                   <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-900">
-                    <a class="font-mono text-sm text-primary-600 dark:text-primary-400 hover:underline truncate" x-bind:href="shortLinkUrl(item.code)" target="_blank" rel="noopener" x-text="shortLinkUrl(item.code)"></a>
+                    <div class="flex flex-col min-w-0">
+                      <a class="font-mono text-sm text-primary-600 dark:text-primary-400 hover:underline truncate" x-bind:href="shortLinkUrl(item.code)" target="_blank" rel="noopener" x-text="shortLinkUrl(item.code)"></a>
+                      <span x-show="item.createdAt" class="text-xs text-gray-500 dark:text-gray-400" x-text="createdAtLabel(item.createdAt)"></span>
+                    </div>
                     <div class="flex gap-2 shrink-0">
                       <button
                         type="button"
@@ -523,7 +527,10 @@ class="px-6 py-3.5 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 bo
                 </p>
                 <template x-for="item in trashItems" x-bind:key="item.code">
                   <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-900">
-                    <a class="font-mono text-sm text-primary-600 dark:text-primary-400 hover:underline truncate" x-bind:href="shortLinkUrl(item.code)" target="_blank" rel="noopener" x-text="shortLinkUrl(item.code)"></a>
+                    <div class="flex flex-col min-w-0">
+                      <a class="font-mono text-sm text-primary-600 dark:text-primary-400 hover:underline truncate" x-bind:href="shortLinkUrl(item.code)" target="_blank" rel="noopener" x-text="shortLinkUrl(item.code)"></a>
+                      <span x-show="item.createdAt" class="text-xs text-gray-500 dark:text-gray-400" x-text="createdAtLabel(item.createdAt)"></span>
+                    </div>
                     <span class="text-xs text-gray-500 dark:text-gray-400 shrink-0" x-text="trashExpiresLabel(item.expiresAt)"></span>
                     <div class="flex gap-2 shrink-0">
                       <button

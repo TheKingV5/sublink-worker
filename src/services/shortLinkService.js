@@ -3,7 +3,11 @@ import { MissingDependencyError } from './errors.js';
 
 // Trash keys live in the same KV store; the TTL is the recycle bin's
 // retention window, so expired trash disappears without a cleanup job.
+// Meta keys hold a link's creation date (epoch seconds). KV list() only
+// returns name/expiration, so the date has to live in its own key; links
+// created before this existed simply have no meta key (createdAt null).
 const TRASH_PREFIX = 'trash:';
+const META_PREFIX = 'meta:';
 const TRASH_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export class ShortLinkService {
@@ -25,7 +29,16 @@ export class ShortLinkService {
         const ttl = this.options.shortLinkTtlSeconds;
         const putOptions = ttl ? { expirationTtl: ttl } : undefined;
         await kv.put(shortCode, queryString, putOptions);
+        // Meta key shares the link's TTL so it never outlives the link.
+        await kv.put(`${META_PREFIX}${shortCode}`, String(Math.floor(Date.now() / 1000)), putOptions);
         return shortCode;
+    }
+
+    async readCreatedAt(code) {
+        const kv = this.ensureKv();
+        const raw = await kv.get(`${META_PREFIX}${code}`);
+        const ts = raw === null || raw === undefined ? NaN : parseInt(raw, 10);
+        return Number.isFinite(ts) ? ts : null;
     }
 
     async resolveShortCode(code) {
@@ -36,15 +49,20 @@ export class ShortLinkService {
     async listShortLinks() {
         const kv = this.ensureKv();
         const entries = await kv.list('');
-        // Trash keys live in the same store; only live short links belong here.
-        return entries
-            .filter(({ name }) => !name.startsWith(TRASH_PREFIX))
-            .map(({ name }) => ({ code: name }));
+        // Trash and meta keys live in the same store; only live short links belong here.
+        const codes = entries
+            .filter(({ name }) => !name.startsWith(TRASH_PREFIX) && !name.startsWith(META_PREFIX))
+            .map(({ name }) => name);
+        return Promise.all(codes.map(async (code) => ({
+            code,
+            createdAt: await this.readCreatedAt(code)
+        })));
     }
 
     async deleteShortLink(code) {
         const kv = this.ensureKv();
         await kv.delete(code);
+        await kv.delete(`${META_PREFIX}${code}`);
         return true;
     }
 
@@ -60,9 +78,13 @@ export class ShortLinkService {
     async listTrash() {
         const kv = this.ensureKv();
         const entries = await kv.list(TRASH_PREFIX);
-        return entries.map(({ name, expiration }) => ({
-            code: name.slice(TRASH_PREFIX.length),
-            expiresAt: expiration
+        return Promise.all(entries.map(async ({ name, expiration }) => {
+            const code = name.slice(TRASH_PREFIX.length);
+            return {
+                code,
+                expiresAt: expiration,
+                createdAt: await this.readCreatedAt(code)
+            };
         }));
     }
 
@@ -79,6 +101,7 @@ export class ShortLinkService {
     async deleteFromTrash(code) {
         const kv = this.ensureKv();
         await kv.delete(`${TRASH_PREFIX}${code}`);
+        await kv.delete(`${META_PREFIX}${code}`);
         return true;
     }
 }
